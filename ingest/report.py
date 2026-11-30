@@ -6,11 +6,12 @@ from pathlib import Path
 from openai import OpenAI
 
 from app.config import LLM_API_KEY
+from app.config import LLM_BASE_URL
+from app.config import REPORT_MODEL
+from app.config import REPORTS_DIR
 
 logger = logging.getLogger(__name__)
 
-MODEL = "openai/gpt-oss-20b"   # check Groq's current model list
-REPORTS_DIR = Path(os.getenv("REPORTS_DIR", "reports"))
 
 SYSTEM = (
 	"You write the summary section of a data ingestion report. "
@@ -31,8 +32,8 @@ def _table(date, summary):
 
 def _summarize(facts, client):
 	response = client.chat.completions.create(
-		model=MODEL,
-		max_tokens=300,
+		model=REPORT_MODEL,
+		max_tokens=512,
 		messages=[
 			{"role": "system", "content": SYSTEM},
 			{"role": "user", "content": json.dumps(facts, default=str)},
@@ -50,7 +51,7 @@ def write_report(date, summary, context, failures, worst_gaps, client=None):
 	try:
 		client = client or OpenAI(
 			api_key=LLM_API_KEY,
-			base_url="https://api.groq.com/openai/v1",
+			base_url=LLM_BASE_URL,
 		)
 		
 		facts = {

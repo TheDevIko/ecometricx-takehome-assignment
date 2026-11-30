@@ -4,6 +4,28 @@ Downloads 15-minute electricity reads from a (mock) utility API, checks them, st
 
 ## How to run
 
+**1. Load the mock utility API image (once).** The image is provided as a file separate from the repo, one for amd64 and one for arm64 (Apple Silicon). Load the one that matches your machine:
+
+```bash
+docker load -i mock-utility-api-1.0-amd64.tar.gz
+docker image ls ecmx/mock-utility-api     # should show the tag 1.0
+```
+
+**2. Set environment variables.** Create a `.env` file next to `docker-compose.yml` (it is git-ignored). Docker Compose reads it automatically and passes the values to the app container:
+
+```bash
+LLM_API_KEY=your-groq-api-key
+```
+
+| Variable | Required | Purpose |
+|---|---|---|
+| `LLM_API_KEY` | Only for `--report` | Groq API key, used to write the report summary. Get a free key at https://console.groq.com/keys. Without it, the service still runs and the report is written with a placeholder summary. |
+| `LLM_BASE_URL` | No | OpenAI-compatible endpoint. Default: `https://api.groq.com/openai/v1` |
+| `REPORT_MODEL` | No | Model for the summary. Default: `openai/gpt-oss-20b` |
+| `REPORTS_DIR` | No | Location to store ingestion reports. Default: `reports` |
+
+**3. Start everything:**
+
 ```bash
 docker compose up --build
 ```
@@ -21,8 +43,7 @@ Ingest one California date (data exists for 2026-10-28 to 2026-11-04):
 ```bash
 docker compose run --rm app python -m ingest --date 2026-11-01
 docker compose run --rm app python -m ingest --date 2026-11-01 --refetch   # re-download everyone
-docker compose run --rm app python -m ingest --date 2026-11-01 --report    # also write the LLM report
-docker compose run --rm app python -m ingest --date 2026-11-01 --refetch --report   
+docker compose run --rm app python -m ingest --date 2026-11-01 --report    # also write the LLM report & needs groq_api_key 
 ```
 
 | Flag | Meaning |
@@ -46,9 +67,7 @@ GET /runs/{date}
 | `LLM_BASE_URL` | OpenAI-compatible endpoint | `https://api.groq.com/openai/v1` |
 | `REPORT_MODEL` | Model used for the summary | `openai/gpt-oss-20b` |
 
-Put the key in a `.env` file next to `docker-compose.yml` (it is git-ignored); compose passes it to the app as `LLM_API_KEY`. The `./reports` folder is mounted into the app container, so report files appear on the host. 
-
-To remove permission restrictions on deleting reports, do  ```sudo chown -R "$USER":"$USER" reports``` at the project directory
+Put the key in a `.env` file next to `docker-compose.yml` (it is git-ignored); compose passes it to the app as `LLM_API_KEY`. The `./reports` folder is mounted into the app container, so report files appear on the host.
 
 ## How to run the tests
 
@@ -90,9 +109,15 @@ Tests cover: retry logic, idempotent storage, resuming a stopped run (including 
 
 **Missing intervals and failed customers.** `intervals_missing` sums only `completed` customers, so it counts gaps in data that was downloaded. A failed customer has no data to measure, so it appears only in the failed count. Failed rows store 0 for `missing_intervals`.
 
-**Weather API: Open-Meteo** (historical/archive API, via the official Python SDK). Chosen because it needs no API key, returns hourly data per latitude/longitude, and returns Unix timestamps (always UTC), which match the stored reads directly. The request uses timezone=America/Los_Angeles with start_date = end_date = <ingest date>, so one call returns exactly one California day (24 hourly rows, 25 on 2026-11-01). The response timestamps are Unix seconds, which are always UTC, so they are converted to UTC datetimes and stored as timestamptz with no further conversion. Weather and meter reads are therefore both UTC and join by direct comparison.
+**Weather API: Open-Meteo** (historical/archive API, via the official Python SDK). Chosen because it needs no API key, returns hourly data per latitude/longitude, and returns Unix timestamps (always UTC), which match the stored reads directly.
+
+The request uses `timezone=America/Los_Angeles` with `start_date = end_date = <ingest date>`, so one call returns exactly one California day (24 hourly rows, 25 on 2026-11-01). The response timestamps are Unix seconds, which are always UTC, so they are converted to UTC datetimes and stored as `timestamptz` with no further conversion. Weather and meter reads are therefore both UTC and join by direct comparison.
 
 **Weather matching.** Weather is hourly and meter reads are 15-minute, so each read gets the weather of the hour it falls in (the 14:00 to 14:45 reads all use the 14:00 weather). Coordinates are stored as requested (not Open-Meteo's snapped grid) as `numeric(9,6)`, so the join to `customers` is an exact match. In the usage endpoint, daily weather is the average of the hourly values (precipitation is the sum).
+
+**Missing weather on the DST day.** On 2026-11-01 the California day has 25 hours, but the weather API returns only 24 hourly rows for that date when the request is made in local time, so one hour (the last one, `2026-11-02 07:00Z`) has no weather row. The weather is not invented or copied from a neighboring hour. The join to weather is a `LEFT JOIN`, so the reads for that hour are still returned, and the usage endpoint returns `"weather": null` for any period with no matching weather row. For daily rows, the average and sum are taken over the hours that do have weather.
+
+A period with no weather therefore means "no weather data", not zero: precipitation or temperature is never defaulted to `0`.
 
 **Usage endpoint format.**
 
@@ -101,7 +126,7 @@ Tests cover: retry logic, idempotent storage, resuming a stopped run (including 
 - Hourly `period` is an ISO timestamp with offset; daily `period` is a plain date.
 - Unknown customer: 404. No reads in range: 200 with `"data": []`. Period with no weather: `"weather": null`.
 
-**Run endpoint.** `GET /runs/{date}` returns the run status, customers ingested, customers failed and intervals missing. Unknown date: 404. It reads from the same function (`get_summary`) as the report, so the two always agree. <!-- TODO: say whether negative_reads is also returned by the endpoint -->
+**Run endpoint.** `GET /runs/{date}` returns the run status, customers ingested, customers failed and intervals missing. Unknown date: 404. It reads from the same function (`get_summary`) as the report, so the two always agree.
 
 ## Ingestion report (`--report`)
 
@@ -111,6 +136,7 @@ With `--report`, the end of the run writes `reports/ingestion_<date>.md`. The fi
 - **The LLM writes only the summary** (3 to 5 sentences) from facts the code gives it: the counts, whether the run was a resume or `--refetch`, how many customers were skipped as already completed, negative-read count, failed customers with their short error messages, and the customers with the most gaps.
 - **LLM: `openai/gpt-oss-20b` on Groq**, called through Groq's OpenAI-compatible API. Chosen because it is free. The key is `LLM_API_KEY`; the model and endpoint can be swapped with `REPORT_MODEL` and `LLM_BASE_URL`.
 - **Without a key, or if the call fails,** the file is still written with the table and a placeholder summary, and the error is logged. A report problem never fails the run.
+- **To modify or delete the reports**, remove permission restrictions by doing ```sudo chown -R "$USER":"$USER" reports```
 
 ## docker-compose notes
 
@@ -125,7 +151,7 @@ With `--report`, the end of the run writes `reports/ingestion_<date>.md`. The fi
 - **Sequential fetching.** About a minute for 500 customers. Async fetching within the rate limit would be faster.
 - **No weather status table.** There are only 5 coordinates, so a rerun just refetches them; the weather upsert is idempotent. Weather writes per coordinate, not all-or-nothing.
 - **Failed `--refetch`.** If a customer was `completed` and its refetch fails, it is marked `failed` even though earlier reads remain stored. A plain rerun retries it.
-- **`running` is ambiguous** (in progress vs killed). A `started_at` column or would help.
+- **`running` is ambiguous** (in progress vs killed). A `started_at` column or heartbeat would help.
 - **One run per date**, so no history of attempts.
 - **Report summary is limited to what it is given:** only the top failures and top gap customers, so it can describe them but not every pattern in the run.
 - **Not implemented:** spike detection, data-quality table, structured (JSON) logs, IaC sketch.

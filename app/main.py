@@ -61,19 +61,20 @@ def get_customer_usage(
 		else:
 			period_out = period.astimezone(tz_info).isoformat()
 
-		data.append({
-			"period": period_out,
-			"total_kwh": round(float(total_kwh), 3),
-			"weather": {
-				"temperature_2m_c": round(float(temperature_2m_c), 6),
-				"relative_humidity_2m": round(float(relative_humidity_2m), 2),
-				"precipitation_mm": round(float(precipitation_mm), 2),
-				"wind_speed_10m_kmh": round(float(wind_speed_10m_kmh), 6),
-				"cloud_cover_percent": round(float(cloud_cover_percent), 1)
+			weather = None if temperature_2m_c is None else {
+				"temperature_2m_c": round(temperature_2m_c, 6),
+				"relative_humidity_2m": round(relative_humidity_2m, 2),
+				"precipitation_mm": round(precipitation_mm, 2),
+				"wind_speed_10m_kmh": round(wind_speed_10m_kmh, 6),
+				"cloud_cover_percent": round(cloud_cover_percent, 1),
 			}
-		})
 
-		
+			data.append({
+				"period": period_out,
+				"total_kwh": round(float(total_kwh), 3),
+				"weather": weather,
+			})
+
 
 	return {
 		"customer_id": customer_id,
