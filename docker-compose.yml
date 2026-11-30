@@ -1,0 +1,61 @@
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-meter}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-meter}
+      POSTGRES_DB: ${POSTGRES_DB:-meter}
+    ports:
+      - "${DB_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./app/schemas/fin-schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-meter}"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  mock-utility-api:
+    # Provided by EcoMetricx. Unreliable on purpose. Do not modify it; build around it.
+    # Load the image once before the first start (see README, "Before you start").
+    image: ${MOCK_IMAGE:-ecmx/mock-utility-api:1.0}
+    pull_policy: never
+    ports:
+      - "${MOCK_PORT:-8080}:8080"
+    environment:
+      # You may change these locally to test your code, but we'll run with the defaults.
+      RATE_LIMIT_RPS: ${RATE_LIMIT_RPS:-10}
+      FAIL_503_RATE: ${FAIL_503_RATE:-0.05}
+      HANG_RATE: ${HANG_RATE:-0.02}
+      HANG_SECONDS: ${HANG_SECONDS:-20}
+      DUPLICATE_RATE: ${DUPLICATE_RATE:-0.01}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/health', timeout=2)"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  app:
+    build: .
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-meter}:${POSTGRES_PASSWORD:-meter}@db:5432/${POSTGRES_DB:-meter}
+      UTILITY_API_BASE_URL: http://mock-utility-api:8080
+      LLM_API_KEY: ${LLM_API_KEY:-}
+    env_file:
+      - path: .env
+        required: false
+    ports:
+      - "${APP_PORT:-8000}:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+      mock-utility-api:
+        condition: service_healthy
+    volumes:
+      - .:/code
+      - ./reports:/code/reports   
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+
+volumes:
+  pgdata:

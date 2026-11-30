@@ -1,0 +1,26 @@
+{
+  "items": [
+    {
+      "id": 1,
+      "meter_id": "MTR-100037",
+      "city": "Morgan Hill",
+      "state": "CA",
+      "lat": 37.1305,
+      "lon": -121.6544,
+      "timezone": "America/Los_Angeles"
+    },
+    {
+      "id": 2,
+      "meter_id": "MTR-100074",
+      "city": "Palo Alto",
+      "state": "CA",
+      "lat": 37.4419,
+      "lon": -122.143,
+      "timezone": "America/Los_Angeles"
+    }
+  ],
+  "page": 1,
+  "page_size": 2,
+  "total": 500,
+  "next_page": 2
+}
