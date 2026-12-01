@@ -13,6 +13,10 @@ app = FastAPI(title="Meter Data Service")
 
 # TZ_INFO = ZoneInfo("America/Los_Angeles")
 
+def rounded(value, digits):
+	return None if value is None else round(float(value), digits)
+
+
 @app.get("/health")
 def health() -> dict:
 	return {"status": "ok", "db": "ok" if db.ping() else "unreachable"}
@@ -61,19 +65,19 @@ def get_customer_usage(
 		else:
 			period_out = period.astimezone(tz_info).isoformat()
 
-			weather = None if temperature_2m_c is None else {
-				"temperature_2m_c": round(temperature_2m_c, 6),
-				"relative_humidity_2m": round(relative_humidity_2m, 2),
-				"precipitation_mm": round(precipitation_mm, 2),
-				"wind_speed_10m_kmh": round(wind_speed_10m_kmh, 6),
-				"cloud_cover_percent": round(cloud_cover_percent, 1),
-			}
+		weather = None if temperature_2m_c is None else {
+			"temperature_2m_c": rounded(temperature_2m_c, 6),
+			"relative_humidity_2m": rounded(relative_humidity_2m, 2),
+			"precipitation_mm": rounded(precipitation_mm, 2),
+			"wind_speed_10m_kmh": rounded(wind_speed_10m_kmh, 6),
+			"cloud_cover_percent": rounded(cloud_cover_percent, 1),
+		}
 
-			data.append({
-				"period": period_out,
-				"total_kwh": round(float(total_kwh), 3),
-				"weather": weather,
-			})
+		data.append({
+			"period": period_out,
+			"total_kwh": round(float(total_kwh), 3),
+			"weather": weather,
+		})
 
 
 	return {
